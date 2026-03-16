@@ -1,0 +1,95 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+from textblob import TextBlob
+import time
+
+st.set_page_config(page_title="Stock AI Live", page_icon="⚡", layout="wide")
+
+# Sidebar
+st.sidebar.header("Control Panel")
+ticker_symbol = st.sidebar.text_input("Enter Ticker", "TSLA").upper()
+refresh_rate = st.sidebar.slider("Live Refresh (Seconds)", 1, 10, 3)
+
+st.title(f"🚀 Stock AI: {ticker_symbol}")
+
+# Placeholders for self-updating sections
+price_placeholder = st.empty()
+recommendation_placeholder = st.empty()
+
+if ticker_symbol:
+    stock = yf.Ticker(ticker_symbol)
+    
+    # FETCH DATA ONCE FOR THE CHART & INITIAL STATS
+    df = stock.history(period="1y")
+
+    if not df.empty:
+        # Layout for Risk and News
+        col_left, col_right = st.columns([1, 1])
+        with col_left:
+            st.subheader("🛡️ Risk Assessment")
+            returns = df['Close'].pct_change().dropna()
+            var_95 = np.percentile(returns, 5) * 100
+            st.metric("Volatility", f"{returns.std()*100:.2f}%")
+            st.metric("Value at Risk (95%)", f"{var_95:.2f}%")
+
+        with col_right:
+            st.subheader("📰 AI News Sentiment")
+            news = stock.news[:3]
+            sentiment_val = 0
+            for article in news:
+                t = article.get('title') or "No Title"
+                sentiment_val += TextBlob(t).sentiment.polarity
+                st.markdown(f"• {t}")
+
+        st.line_chart(df['Close'])
+
+        # Growth Screener at the bottom
+        st.divider()
+        st.subheader("🎯 AI Growth Screener: 12%+ Target Candidates")
+        growth_data = {
+            "NVDA": "AI Chip Leader.", "ASML": "Chip Machine Monopoly.", 
+            "MSFT": "Software/AI giant.", "LLY": "Biotech Leader.", "V": "Global Payments."
+        }
+        cols = st.columns(5)
+        for i, (symbol, reason) in enumerate(growth_data.items()):
+            with cols[i]:
+                st.markdown(f"### {symbol}")
+                with st.expander("Why?"):
+                    st.write(reason)
+
+        # --- THE LIVE LOOP (FIXED LOGIC) ---
+        while True:
+            # Re-fetch only the latest fast info to save speed
+            live_data = stock.fast_info
+            curr_price = live_data['last_price']
+            
+            # FIXED: Recalculate SMA-50 using the very latest price
+            # We take the last 49 days of history and add the current live price
+            all_prices = list(df['Close'].tail(49)) + [curr_price]
+            dynamic_sma_50 = sum(all_prices) / len(all_prices)
+            
+            # Logic: Price vs Dynamic Average + News Sentiment
+            trend_signal = 1 if curr_price > dynamic_sma_50 else -1
+            sentiment_signal = 1 if sentiment_val > 0 else -1
+            total_score = trend_signal + sentiment_signal
+
+            with recommendation_placeholder.container():
+                st.divider()
+                if total_score >= 1:
+                    st.success("### 💹 AI Recommendation: **STRONG BUY**")
+                    st.caption(f"Price (${curr_price:.2f}) is ABOVE the 50-day average (${dynamic_sma_50:.2f}).")
+                elif total_score == 0:
+                    st.warning("### ⚖️ AI Recommendation: **HOLD**")
+                    st.caption("Signals are mixed (e.g., good news but price is trending down).")
+                else:
+                    st.error("### ⚠️ AI Recommendation: **SELL / AVOID**")
+                    st.caption(f"Price (${curr_price:.2f}) is BELOW the 50-day average (${dynamic_sma_50:.2f}).")
+
+            with price_placeholder.container():
+                st.markdown(f"## Current Price: **${curr_price:.2f}**")
+            
+            time.sleep(refresh_rate)
+    else:
+        st.error("No data found for this ticker.")
